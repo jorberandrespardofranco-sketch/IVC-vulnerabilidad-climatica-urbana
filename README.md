@@ -62,7 +62,7 @@ ivc-vulnerabilidad-ml/
 │   └── 03_evaluacion_finetuning_lgbm.ipynb
 ├── src/
 │   ├── satelital/           # código de extracción de variables satelitales
-│   └── comparacion_estrategias_loco.py   # E1/E5/E2/E3 + leave-one-city-out
+│   └── comparacion_estrategias_.py   # E1/E5/E2/E3 + leave-one-city-out
 ├── models/
 │   └── modelo_ivc_multiciudad_E3.joblib
 ├── results/
