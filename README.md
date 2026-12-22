@@ -1,104 +1,108 @@
-# Construcción del Índice de Vulnerabilidad Climática-Urbana integrando variables ambientales y socioeconómicas mediante ciencia de datos
+# Construcción del Índice de Vulnerabilidad Climática-Urbana integrando variables ambientales y socioeconómicas mediante Ciencia de Datos
 
-Repositorio con el desarrollo replicable del modelamiento de *machine learning* de la tesis de **Maestría en Ciencia de Datos** de la Pontificia Universidad Javeriana Cali: un modelo **LightGBM** que estima el **Índice de Vulnerabilidad Climática-Urbana (IVC)** a nivel de **manzana urbana** en Bogotá D.C. a partir del Censo Nacional de Población y Vivienda 2018 (DANE) y variables climáticas, y su **transferencia espacial** a Medellín y Cali. El flujo se desarrolló en **Google Colab** y **AWS (SageMaker, Glue, S3)**.
+Proyecto Aplicado para optar al título de **Magíster en Ciencia de Datos**
+Pontificia Universidad Javeriana Cali — Facultad de Ingeniería y Ciencias, Maestría en Ciencia de Datos
+Santiago de Cali, diciembre de 2026
 
-| | |
-|---|---|
-| **Autores** | Jorber Andrés Pardo Franco · Alexandra Ortiz Rodríguez · Andrés Felipe Ospina Nagles |
-| **Directora** | Yady Tatiana Solano Correa |
-| **Programa** | Maestría en Ciencia de Datos · Facultad de Ingeniería y Ciencias |
-| **Institución** | Pontificia Universidad Javeriana Cali · 2026 |
-| **Lenguaje** | Python |
+**Autores:** Alexandra Ortiz Rodríguez · Andrés Felipe Ospina Nagles · Jorber Andrés Pardo Franco
+**Directora:** Yady Tatiana Solano Correa
+
+Este repositorio contiene el código, los resultados y la documentación del modelo de
+aprendizaje automático (LightGBM) que estima el índice de vulnerabilidad (IVC) por manzana censal en **Bogotá**, y su
+extensión a **Medellín** y **Cali**.
+
+## Resumen del enfoque
+
+- **Problema:** regresión supervisada del IVC normalizado (`ivc_n`, en [0, 1]) por manzana.
+- **Predictores (17):** cobertura del suelo satelital (Dynamic World, buffer 100 m), estructura demográfica,
+  características de la vivienda y uso del suelo (DANE). Sin coordenadas ni indicadores de ciudad.
+  Ninguno de ellos es componente del IVC.
+- **Validación espacial:** particiones y validación cruzada **agrupadas por bloque espacial**
+  (`GroupShuffleSplit`, `GroupKFold`) para evitar fuga por autocorrelación.
+- **Modelo:** LightGBM con hiperparámetros optimizados por búsqueda aleatoria (60 combinaciones, CV agrupada de 5 pliegues).
+- **Extensión multiciudad (E3):** un modelo conjunto para Bogotá, Medellín y Cali con estandarización por ciudad (z-score)
+  y variables de vecindad (promedio de los predictores en las 8 manzanas más cercanas).
 
 ## Resultados principales
 
-| Evaluación | R² | MAE | RMSE |
+**Bogotá — holdout de bloques no vistos (5.140 manzanas)**
+
+| Modelo | R² | MAE | RMSE |
 |---|---|---|---|
-| LightGBM, hold-out 90/10 (test) | 0.8778 | 0.0170 | 0.0276 |
-| LightGBM, validación cruzada 10-fold (test) | 0.8757 ± 0.0058 | 0.0170 ± 0.0004 | 0.0271 ± 0.0008 |
-| LightGBM, train (diagnóstico de sobreajuste) | 0.8900 | 0.0164 | 0.0255 |
+| Baseline (LightGBM por defecto) | 0,5507 | 0,0292 | 0,0380 |
+| Ajustado | 0,5528 | 0,0291 | 0,0379 |
 
-Comparación de modelos con PyCaret en SageMaker (CV, ordenado por R²): **LightGBM 0.8856**, Extra Trees 0.8795, Random Forest 0.8794, Gradient Boosting 0.8566, Decision Tree 0.7423.
+El ajuste de hiperparámetros mejoró poco la precisión y redujo el sobreajuste (brecha de R² entrenamiento–holdout de 0,124 a 0,099).
 
-La brecha train–test (ΔR² ≈ 0.012) indica sobreajuste bajo. Detalle en `docs/metodologia/SELECCION_EVALUACION_MODELO_IVC.pdf`.
+**Estrategia multiciudad E3 — predicción fuera de bloque (CV espacial, 5 pliegues)**
 
-## Datos
+| Ciudad | R² | MAE | RMSE | Spearman |
+|---|---|---|---|---|
+| Bogotá | 0,682 | 0,023 | 0,031 | 0,825 |
+| Medellín | 0,658 | 0,037 | 0,050 | 0,809 |
+| Cali | 0,641 | 0,048 | 0,064 | 0,807 |
 
-- **Unidad de análisis:** manzanas urbanas de Bogotá (n = 43,408).
-- **Fuentes:** Censo Nacional de Población y Vivienda 2018 (DANE), precipitación media satelital 2000–2018 y temperatura, unificadas con geometría catastral/DANE mediante *spatial join* punto-en-polígono (ver `docs/metodologia/Informe_Tecnico_Spatial_Join.pdf`).
-- **Variable objetivo:** `ivc_n`.
-- **Fuga de datos (data leakage):** se eliminaron `ivc_formula`, `categoria_ivc` y `perfil_vulnerabilidad`, derivadas directamente del objetivo (62 → 58 columnas).
+Comparación de estrategias (R² por ciudad: Bogotá / Medellín / Cali):
+E1 sin información de ciudad −0,01 / 0,25 / 0,19 · E5 con indicador de ciudad 0,56 / 0,58 / 0,52 ·
+E2 estandarizar por ciudad 0,56 / 0,57 / 0,51 · **E3 = E2 + vecindad 0,68 / 0,66 / 0,64**.
 
-Descripción de cada archivo en [`data/README.md`](data/README.md).
+> Las cifras son de una sola corrida y deben leerse junto con las limitaciones descritas en el
+> Capítulo 4 (`docs/capitulo4/`): estandarización con estadísticos de toda la ciudad,
+> hiperparámetros ajustados solo con Bogotá y evaluación en ciudad no vista con una única repetición.
 
 ## Estructura del repositorio
 
 ```
-.
+ivc-vulnerabilidad-ml/
+├── README.md
+├── LICENSE · CITATION.cff · requirements.txt · .gitignore
 ├── data/
-│   ├── raw/              # base consolidada original (43,408 × 67)
-│   ├── processed/        # Bogotá listo para modelar; Medellín y Cali filtrados
-│   └── synthetic/        # dataset sintético para probar el despliegue
+│   ├── raw/                 # Raw_data.csv (NO versionado, >100 MB)
+│   └── processed/           # ivc_df.csv (base limpia)
 ├── notebooks/
-│   ├── 01_eda_bogota.ipynb
-│   ├── 02_pipeline_aws_sagemaker_pycaret.ipynb
-│   ├── 03_modelado_final_prediccion_aws.ipynb
-│   └── 04_seleccion_evaluacion_modelo_colab.ipynb
-├── models/               # modelo serializado (.joblib)
-├── outputs/
-│   ├── bogota/           # gráficos y dashboard de métricas
-│   └── medellin_cali/    # predicciones consolidadas, análisis y mapas HTML
-├── docs/                 # documentación técnica y capítulos (aws, colab, metodología, despliegue)
-├── requirements.txt
-├── requirements-aws.txt
-└── LICENSE
+│   ├── 01_eda.ipynb
+│   ├── 02_seleccion_modelo_pycaret.ipynb
+│   └── 03_evaluacion_finetuning_lgbm.ipynb
+├── src/
+│   ├── satelital/           # código de extracción de variables satelitales
+│   └── comparacion_estrategias_loco.py   # E1/E5/E2/E3 + leave-one-city-out
+├── models/
+│   └── modelo_ivc_multiciudad_E3.joblib
+├── results/
+│   ├── seleccion_modelo/    # ranking PyCaret (CV y holdout)
+│   ├── evaluacion/          # métricas, tuning, splits, importancia, holdout
+│   ├── figuras/
+│   ├── mapas/               # mapas coropléticos Bogotá, Medellín, Cali
+│   └── predicciones/        # predicciones por ciudad
+├── docs/
+│   ├── informes/            # capítulo EDA y reporte de selección de modelo (PDF)
+│   └── capitulo4/           # Capítulo 4 (LaTeX + PDF)
+└── tools/
+    └── organizar_repo.py    # script que ordena la carpeta original del trabajo
 ```
 
-## Flujo metodológico
+## Cómo reproducir
 
-1. **Integración espacial** (`docs/metodologia/`): cruce punto-en-polígono entre mediciones y manzanas DANE (EPSG:4326).
-2. **EDA** (`01_eda_bogota.ipynb`): limpieza, selección de variables, correlación, multicolinealidad (VIF), outliers y segmentación geográfica.
-3. **Modelado en AWS** (`02_` y `03_`): ETL con AWS Glue/S3, comparación de algoritmos con PyCaret en SageMaker, ajuste de hiperparámetros y predicción sobre manzanas de Bogotá.
-4. **Selección y evaluación en Colab** (`04_`): LightGBM, partición estratificada, K-Fold (k=10), análisis de sobreajuste e importancia de variables, y exportación del modelo.
-5. **Transferencia espacial a Medellín y Cali** (`docs/metodologia/Protocolo_Transferencia_Espacial_IVC.pdf`): entrenamiento sin `LATITUD`/`LONGITUD` para evitar deriva espacial, inferencia sobre las bases locales y re-acoplamiento geográfico para mapas.
-6. **Despliegue** (`docs/despliegue/Arquitectura_Despliegue_MLOps_IVC.pdf`): modelo serializado con `joblib` (preprocesador + LightGBM).
+1. Clona el repositorio y crea un entorno (Python 3.11 recomendado):
+   ```bash
+   git clone https://github.com/[USUARIO]/ivc-vulnerabilidad-ml.git
+   cd ivc-vulnerabilidad-ml
+   python -m venv .venv && source .venv/bin/activate   # en Windows: .venv\Scripts\activate
+   pip install -r requirements.txt
+   ```
+2. Coloca `Raw_data.csv` en `data/raw/` si quieres repetir la limpieza; para modelar basta `data/processed/ivc_df.csv`.
+3. Ejecuta los notebooks en orden (`01` → `02` → `03`). Fueron desarrollados en **Google Colab**; las rutas `/content/...`
+   deben ajustarse si los ejecutas en local. Los shapefiles de los mapas se descargan dentro del notebook 03.
+4. Para la comparación de estrategias y el leave-one-city-out, ejecuta `src/comparacion_estrategias_loco.py`
+   después de la celda del modelo E3 del notebook 03 (usa `d`, `features`, `vecinos()` y `nuevo_modelo()`).
 
-## Cómo replicar
+## Notas
 
-### Google Colab (notebooks 01 y 04)
-1. Abre el notebook en Colab y sube a `/content/` los archivos que usa (por ejemplo `data/processed/bogota_ivc_thesis_ready.csv`; el notebook 01 usa `data/raw/base_final.csv`, que en el código aparece como `base final final.csv`).
-2. Instala dependencias: `pip install -r requirements.txt`.
-3. Ejecuta las celdas en orden.
-
-> Los notebooks conservan las rutas originales de Colab (`/content/...`). Si los ejecutas en local, ajusta esas rutas a `data/...`.
-
-### AWS SageMaker (notebooks 02 y 03)
-1. Usa un kernel con **Python 3.10** (PyCaret no es compatible con 3.12).
-2. Instala: `pip install -r requirements-aws.txt`.
-3. Sustituye los *buckets* de S3 de los notebooks (`s3://databogota/...`, `s3://bogotamanzanas/...`) por los tuyos y sube los CSV de `data/processed/`.
-
-### Usar el modelo serializado
-
-```python
-import joblib, pandas as pd
-
-modelo = joblib.load("models/modelo_ivc_despliegue_top20.joblib")
-X = pd.read_csv("data/synthetic/dataset_sintetico_despliegue_ivc.csv")
-# Usa las mismas columnas/orden con las que se entrenó el modelo
-# predicciones = modelo.predict(X[columnas_del_modelo])
-```
-
-> Seguridad: nunca cargues archivos `.joblib`/`.pkl` de fuentes que no sean de confianza.
-
-## Limitaciones conocidas
-
-- El MAPE reportado en el notebook 04 no es interpretable (valores del IVC cercanos a cero inflan el error porcentual); se recomienda reportar MAE, RMSE y R².
-- Las predicciones para Medellín y Cali no tienen verdad terreno en este repositorio; son una transferencia del modelo entrenado en Bogotá.
+- Los notebooks se guardan **sin salidas** cuando pesan mucho, para mantener el repositorio liviano; los resultados
+  numéricos y figuras están en `results/`.
+- El modelo `.joblib` depende de las versiones de `scikit-learn` y `lightgbm` con que se entrenó.
+- Capítulo 4 compilable con `docs/capitulo4/main.tex` (requiere `babel` en español).
 
 ## Licencia
 
-Código bajo licencia MIT (ver `LICENSE`). Los datos derivados del DANE y de las fuentes climáticas están sujetos a los términos de uso de sus proveedores.
-
-## Cómo citar
-
-> Pardo Franco, J. A., Ortiz Rodríguez, A., & Ospina Nagles, A. F. (2026). *Construcción del índice de vulnerabilidad climática-urbana integrando variables ambientales y socioeconómicas mediante ciencia de datos* [Tesis de maestría, Pontificia Universidad Javeriana Cali]. Código disponible en GitHub.
+Código bajo licencia MIT, © 2026 los autores (ver `LICENSE`). Los datos de origen (DANE, Dynamic World) están sujetos a sus propios términos de uso.

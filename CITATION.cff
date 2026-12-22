@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "Si usas este repositorio, cítalo como sigue."
+title: "Construcción del Índice de Vulnerabilidad Climática-Urbana integrando variables ambientales y socioeconómicas mediante Ciencia de Datos"
+type: software
+authors:
+  - family-names: "Ortiz Rodríguez"
+    given-names: "Alexandra"
+  - family-names: "Ospina Nagles"
+    given-names: "Andrés Felipe"
+  - family-names: "Pardo Franco"
+    given-names: "Jorber Andrés"
+contact:
+  - family-names: "Solano Correa"
+    given-names: "Yady Tatiana"
+    affiliation: "Pontificia Universidad Javeriana Cali (directora del proyecto)"
+date-released: "2026-12-21"
+repository-code: "https://github.com/[USUARIO]/ivc-vulnerabilidad-ml"
+license: MIT
+abstract: "Proyecto Aplicado para optar al título de Magíster en Ciencia de Datos, Pontificia Universidad Javeriana Cali, Facultad de Ingeniería y Ciencias, Maestría en Ciencia de Datos."

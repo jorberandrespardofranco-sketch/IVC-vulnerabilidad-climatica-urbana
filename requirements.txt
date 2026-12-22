@@ -1,13 +1,14 @@
-# Entorno Colab / local (Python 3.10+)
-pandas
+# Entorno de análisis y modelado (sin versiones fijadas: fíjalas con `pip freeze`
+# desde el entorno donde ejecutaste los notebooks para mayor reproducibilidad)
 numpy
+pandas
 scipy
-statsmodels
 scikit-learn
 lightgbm
-matplotlib
-seaborn
-plotly
 joblib
+matplotlib
 geopandas
-fiona
+pyogrio
+contextily
+# Solo para 02_seleccion_modelo_pycaret.ipynb (requiere Python 3.11)
+# pycaret

@@ -1,0 +1,553 @@
+\chapter{Evaluación del Modelo de Machine Learning}
+\label{cap:evaluacion}
+
+Este capítulo documenta el proceso de entrenamiento, ajuste y evaluación del modelo de aprendizaje automático empleado para estimar el Índice de Vulnerabilidad (IVC) a nivel de manzana en Bogotá D.C. Se describe la configuración técnica del experimento, la estrategia de validación espacial adoptada, el procedimiento de optimización de hiperparámetros, los resultados obtenidos y su análisis crítico, incluyendo el comportamiento del modelo al extenderse a otras ciudades (Medellín y Cali).
+
+%==============================================================================
+\section{Planteamiento del problema de aprendizaje}
+\label{sec:planteamiento}
+
+El problema se formuló como una tarea de \textbf{regresión supervisada}. La variable objetivo es el IVC normalizado (\texttt{ivc\_n}), definido en el intervalo $[0,1]$, donde valores mayores indican mayor vulnerabilidad social. La unidad de análisis es la manzana censal, identificada mediante el código \texttt{COD\_DANE\_A}. Para Bogotá (prefijo DANE 11001) la base contiene 38\,404 manzanas sin valores faltantes, agrupadas en 59 bloques espaciales.
+
+La variable objetivo presenta una distribución concentrada en valores bajos y moderados, con cola derecha (Tabla~\ref{tab:target}). Esta característica es relevante para la interpretación posterior de los errores: el modelo debe discriminar principalmente en un rango estrecho (aproximadamente entre 0,08 y 0,16), lo que hace que un mismo error absoluto represente una fracción considerable de la variabilidad total.
+
+\begin{table}[htbp]
+\centering
+\caption{Estadísticos descriptivos de la variable objetivo \texttt{ivc\_n} en Bogotá ($n=38\,404$).}
+\label{tab:target}
+\begin{tabular}{lc}
+\toprule
+\textbf{Estadístico} & \textbf{Valor} \\
+\midrule
+Media & 0,1229 \\
+Desviación estándar & 0,0552 \\
+Mínimo & 0,0000 \\
+Percentil 25 & 0,0821 \\
+Mediana & 0,1220 \\
+Percentil 75 & 0,1641 \\
+Máximo & 0,6153 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El IVC se construyó exclusivamente con variables censales del DANE y variables satelitales que \textbf{no forman parte} de los predictores del modelo, de modo que ninguna variable explicativa es componente del índice (véase la Sección~\ref{sec:riesgos}).
+
+\subsection{Variables predictoras}
+
+Se emplearon 17 variables predictoras, agrupadas en cuatro familias temáticas:
+
+\begin{itemize}
+    \item \textbf{Cobertura y entorno físico} (Dynamic World, buffer de 100 m): \texttt{dw\_bare}, \texttt{dw\_built\_100m}, \texttt{dw\_trees\_100m} y \texttt{dw\_grass\_100m}.
+    \item \textbf{Estructura demográfica}: \texttt{prop\_pers\_10\_19}, \texttt{prop\_pers\_60\_69}, \texttt{prop\_mujeres} y \texttt{personas\_por\_hogar}.
+    \item \textbf{Características de la vivienda}: \texttt{prop\_apartamento}, \texttt{prop\_viv\_desocupada}, \texttt{prop\_viv\_temporal}, \texttt{prop\_viv\_ocupada\_ausente} y \texttt{prop\_con\_gas}.
+    \item \textbf{Uso del suelo}: \texttt{prop\_industria}, \texttt{prop\_comercio}, \texttt{prop\_servicios} y \texttt{prop\_institucional}.
+\end{itemize}
+
+Se excluyeron deliberadamente los identificadores (\texttt{COD\_DANE\_A}), las variables indicadoras de ciudad y las coordenadas (\texttt{LATITUD} y \texttt{LONGITUD}). Esta decisión es metodológicamente central: al retirar la ubicación geográfica explícita se evita que el modelo aprenda un mapa espacial memorizado y se obliga a que la capacidad predictiva provenga de las características socioeconómicas, demográficas y del entorno de cada manzana, lo que favorece la generalización y la interpretabilidad.
+
+%==============================================================================
+\section{Algoritmo seleccionado}
+\label{sec:algoritmo}
+
+Se utilizó \textbf{LightGBM} (\emph{Light Gradient Boosting Machine}) mediante su interfaz \texttt{LGBMRegressor} \cite{ke2017lightgbm}. Se trata de una implementación de árboles de decisión potenciados por gradiente que crece los árboles por hojas (\emph{leaf-wise}) y utiliza discretización por histogramas, lo que reduce el costo computacional y la memoria. Las razones que motivaron su elección son las siguientes:
+
+\begin{enumerate}
+    \item Captura relaciones no lineales e interacciones entre variables sin necesidad de especificarlas manualmente.
+    \item Maneja de forma robusta predictores en escalas distintas, sin requerir estandarización.
+    \item Ofrece mecanismos de regularización explícitos (L1, L2, submuestreo de filas y columnas, ganancia mínima de división) útiles para controlar el sobreajuste.
+    \item Proporciona medidas de importancia de variables que facilitan la interpretación.
+    \item Presenta tiempos de entrenamiento compatibles con una búsqueda extensa de hiperparámetros sobre decenas de miles de observaciones.
+\end{enumerate}
+
+%==============================================================================
+\section{Estrategia de validación espacial}
+\label{sec:validacion}
+
+\subsection{Justificación: autocorrelación espacial y fuga de información}
+
+Los datos censales están espacialmente autocorrelacionados: manzanas vecinas tienden a compartir condiciones socioeconómicas similares. Si la partición entre entrenamiento y prueba se realiza de forma aleatoria por observación, manzanas contiguas quedan distribuidas en ambos conjuntos y el modelo es evaluado sobre ubicaciones prácticamente ``conocidas'', lo que produce estimaciones de desempeño optimistas \cite{roberts2017cross}. Para evitarlo, todo el esquema de validación se diseñó \textbf{agrupando por bloque espacial} (variable \texttt{bloque\_espacial}), de modo que todas las manzanas de un mismo bloque pertenezcan siempre al mismo subconjunto.
+
+\subsection{Partición entrenamiento--holdout}
+
+Se reservó un conjunto de \emph{holdout} del 20\,\% de los bloques mediante \texttt{GroupShuffleSplit} (semilla 42). Este conjunto no interviene en el entrenamiento ni en la selección de hiperparámetros y representa bloques espacialmente no vistos, es decir, el escenario más exigente de generalización dentro de la ciudad. Los tamaños resultantes se muestran en la Tabla~\ref{tab:particion}.
+
+\begin{table}[htbp]
+\centering
+\caption{Partición espacial entrenamiento--holdout (semilla 42).}
+\label{tab:particion}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Conjunto} & \textbf{Manzanas} & \textbf{Proporción} \\
+\midrule
+Entrenamiento & 33\,264 & 86,6\,\% \\
+Holdout (bloques no vistos) & 5\,140 & 13,4\,\% \\
+\midrule
+Total & 38\,404 & 100\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Se observa que, al particionar por bloques completos y no por observaciones, la proporción efectiva de manzanas en el holdout (13,4\,\%) difiere del 20\,\% nominal de bloques, debido a que los bloques tienen tamaños heterogéneos.
+
+\subsection{Validación cruzada agrupada}
+
+Dentro del conjunto de entrenamiento se empleó \texttt{GroupKFold} con $K=5$ pliegues durante la búsqueda de hiperparámetros y $K=10$ pliegues para la comparación final entre modelos. Este esquema garantiza que ningún bloque aparezca simultáneamente en los subconjuntos de ajuste y validación de un mismo pliegue.
+
+\subsection{Métricas de evaluación}
+
+Se reportaron cuatro métricas, calculadas sobre predicciones recortadas al intervalo $[0,1]$ por coherencia con el dominio del índice:
+
+\begin{align}
+R^2 &= 1 - \frac{\sum_i (y_i - \hat{y}_i)^2}{\sum_i (y_i - \bar{y})^2}, \\
+\mathrm{MAE} &= \frac{1}{n}\sum_{i=1}^{n} |y_i - \hat{y}_i|, \\
+\mathrm{RMSE} &= \sqrt{\frac{1}{n}\sum_{i=1}^{n} (y_i - \hat{y}_i)^2}, \\
+\mathrm{MAPE} &= \frac{100}{n'}\sum_{i:\,y_i>0} \left|\frac{y_i - \hat{y}_i}{y_i}\right|.
+\end{align}
+
+El MAPE solo se calcula sobre las observaciones con $y_i>0$ ($n'$), pues no está definido cuando el valor observado es cero. Dado que el IVC se concentra en valores bajos, el MAPE es sensible a manzanas con índices cercanos a cero, por lo que se interpreta con cautela y se privilegian el $R^2$, el MAE y el RMSE.
+
+%==============================================================================
+\section{Modelo de referencia (\emph{baseline})}
+\label{sec:baseline}
+
+Como punto de comparación se entrenó un modelo de referencia con la configuración por defecto de LightGBM: 100 árboles, tasa de aprendizaje de 0,1 y 31 hojas por árbol, sin regularización adicional. Este modelo corresponde a la versión previa del flujo de trabajo (selección mediante PyCaret con la misma semilla de partición) y permite cuantificar de manera objetiva el aporte neto de la optimización de hiperparámetros.
+
+%==============================================================================
+\section{Optimización de hiperparámetros}
+\label{sec:tuning}
+
+\subsection{Diseño de la búsqueda}
+
+La optimización se realizó mediante \textbf{búsqueda aleatoria} (\texttt{RandomizedSearchCV}), enfoque que suele ser más eficiente que la búsqueda en rejilla cuando solo unos pocos hiperparámetros influyen de forma decisiva sobre el desempeño \cite{bergstra2012random}. Se evaluaron 60 combinaciones con validación cruzada agrupada de 5 pliegues (300 ajustes en total), usando el $R^2$ como criterio de selección (\texttt{refit}) y registrando simultáneamente el MAE y el RMSE.
+
+Con el fin de reducir el costo computacional, la búsqueda se ejecutó sobre una \textbf{submuestra del 25\,\% del entrenamiento}, extraída también por bloques completos. La muestra resultante comprendió 9\,062 manzanas (27,2\,\% del entrenamiento) pertenecientes a 11 bloques espaciales. El espacio de búsqueda se resume en la Tabla~\ref{tab:espacio}.
+
+\begin{table}[htbp]
+\centering
+\caption{Espacio de búsqueda de hiperparámetros y configuración seleccionada.}
+\label{tab:espacio}
+\begin{tabular}{llcc}
+\toprule
+\textbf{Hiperparámetro} & \textbf{Distribución / valores} & \textbf{Baseline} & \textbf{Seleccionado} \\
+\midrule
+\texttt{n\_estimators} & entero uniforme [200, 1500) & 100 & 881 \\
+\texttt{learning\_rate} & log-uniforme [0,01; 0,15] & 0,1 & 0,0217 \\
+\texttt{num\_leaves} & entero uniforme [15, 128) & 31 & 84 \\
+\texttt{max\_depth} & \{$-1$, 5, 7, 9, 12\} & $-1$ & 5 \\
+\texttt{min\_child\_samples} & entero uniforme [10, 120) & 20 & 67 \\
+\texttt{subsample} & uniforme [0,6; 1,0] & 1,0 & 0,7307 \\
+\texttt{subsample\_freq} & \{1\} & 0 & 1 \\
+\texttt{colsample\_bytree} & uniforme [0,5; 1,0] & 1,0 & 0,7713 \\
+\texttt{reg\_alpha} & log-uniforme [$10^{-3}$, 10] & 0 & 0,0163 \\
+\texttt{reg\_lambda} & log-uniforme [$10^{-3}$, 10] & 0 & 0,1407 \\
+\texttt{min\_split\_gain} & uniforme [0; 0,1] & 0 & 0,0031 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Resultados de la búsqueda}
+
+La mejor configuración alcanzó un $R^2$ medio de validación cruzada agrupada de $-0{,}179$ sobre la submuestra, con MAE de 0,0325 y RMSE de 0,0417. Las diez mejores configuraciones se mantuvieron en un rango estrecho de $R^2$ (entre $-0{,}179$ y $-0{,}232$) y de MAE (entre 0,0325 y 0,0338), lo que indica que el desempeño es poco sensible a la combinación exacta de hiperparámetros dentro del espacio explorado.
+
+Dos observaciones son importantes para interpretar estos valores. En primer lugar, el $R^2$ negativo no debe leerse como un indicador de que el modelo final sea deficiente, sino como un efecto probable del diseño de la búsqueda: con solo 11 bloques repartidos en cinco pliegues, cada pliegue de validación contiene muy pocos bloques cuyo IVC medio puede diferir marcadamente del de los bloques de ajuste; cuando la media del pliegue de validación se desvía de la media de entrenamiento, el $R^2$ (que usa como referencia la media del propio pliegue) se vuelve negativo aun con errores absolutos pequeños. En segundo lugar, la desviación estándar del $R^2$ entre pliegues fue elevada (cercana a 0,60 en todas las configuraciones), de modo que las diferencias entre configuraciones candidatas no son estadísticamente concluyentes. La búsqueda debe entenderse, por tanto, como un mecanismo para seleccionar una región razonable y regularizada del espacio de hiperparámetros, y no como una identificación precisa de un óptimo único.
+
+\subsection{Efecto de los ajustes realizados}
+
+La configuración seleccionada difiere cualitativamente del modelo de referencia en cuatro aspectos que apuntan hacia un modelo más regularizado y de aprendizaje más gradual:
+
+\begin{itemize}
+    \item \textbf{Menor tasa de aprendizaje con más árboles}: $\eta=0{,}0217$ con 881 árboles frente a $\eta=0{,}1$ con 100, lo que implica pasos de corrección más pequeños en cada iteración y una aproximación más suave de la función objetivo.
+    \item \textbf{Limitación de la profundidad}: \texttt{max\_depth}=5 acota la complejidad de cada árbol aunque se permitan hasta 84 hojas.
+    \item \textbf{Mayor tamaño mínimo de hoja}: 67 observaciones por hoja frente a 20, lo que impide ajustar patrones soportados por pocas manzanas.
+    \item \textbf{Regularización estocástica y explícita}: submuestreo de filas (73\,\%) y de columnas (77\,\%) por árbol, penalizaciones L1 y L2 y una ganancia mínima de división, que reducen la varianza del ensamble.
+\end{itemize}
+
+%==============================================================================
+\section{Resultados de la validación cruzada agrupada}
+\label{sec:resultados_cv}
+
+Con la configuración seleccionada, se comparó el modelo ajustado frente al de referencia sobre la totalidad del conjunto de entrenamiento, mediante validación cruzada agrupada de 10 pliegues (Tabla~\ref{tab:cv}).
+
+\begin{table}[htbp]
+\centering
+\caption{Validación cruzada agrupada de 10 pliegues sobre el conjunto de entrenamiento (media $\pm$ desviación estándar entre pliegues).}
+\label{tab:cv}
+\begin{tabular}{llcc}
+\toprule
+\textbf{Métrica} & \textbf{Conjunto} & \textbf{Baseline} & \textbf{Ajustado} \\
+\midrule
+\multirow{2}{*}{$R^2$}   & Validación & $0{,}3964 \pm 0{,}2403$ & $0{,}4070 \pm 0{,}2298$ \\
+                         & Entrenamiento & $0{,}6809 \pm 0{,}0122$ & $0{,}6562 \pm 0{,}0129$ \\
+\midrule
+\multirow{2}{*}{MAE}     & Validación & $0{,}0279 \pm 0{,}0029$ & $0{,}0278 \pm 0{,}0028$ \\
+                         & Entrenamiento & $0{,}0237 \pm 0{,}0003$ & $0{,}0244 \pm 0{,}0003$ \\
+\midrule
+\multirow{2}{*}{RMSE}    & Validación & $0{,}0367 \pm 0{,}0039$ & $0{,}0365 \pm 0{,}0038$ \\
+                         & Entrenamiento & $0{,}0310 \pm 0{,}0004$ & $0{,}0321 \pm 0{,}0004$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El modelo ajustado mejora levemente el $R^2$ de validación ($+0{,}0106$), el MAE ($-0{,}0001$) y el RMSE ($-0{,}0002$), y simultáneamente reduce el $R^2$ de entrenamiento ($-0{,}0247$). Como consecuencia, la brecha entre entrenamiento y validación pasa de 0,2845 a 0,2492 puntos de $R^2$, es decir, una reducción relativa cercana al 12\,\% en el sobreajuste. Este es precisamente el efecto buscado con la regularización: el modelo sacrifica ajuste en la muestra de entrenamiento para ganar estabilidad.
+
+La desviación estándar del $R^2$ entre pliegues (cercana a 0,23) es muy superior a la de las métricas de error absoluto. Esto evidencia una fuerte \textbf{heterogeneidad entre bloques espaciales}: existen zonas de la ciudad en las que el modelo explica una proporción alta de la varianza y otras en las que explica muy poca, probablemente porque la varianza interna del IVC dentro de ciertos bloques es pequeña (el $R^2$ penaliza más cuando el rango del objetivo es reducido), mientras que el error absoluto se mantiene estable.
+
+%==============================================================================
+\section{Evaluación final en el conjunto de holdout}
+\label{sec:holdout}
+
+Una vez fijados los hiperparámetros, ambos modelos se reentrenaron con todo el conjunto de entrenamiento y se evaluaron sobre los 5\,140 manzanas del holdout, correspondientes a bloques nunca vistos (Tabla~\ref{tab:holdout}).
+
+\begin{table}[htbp]
+\centering
+\caption{Métricas finales de los modelos de referencia y ajustado.}
+\label{tab:holdout}
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Modelo} & \textbf{Conjunto} & $\boldsymbol{R^2}$ & \textbf{MAE} & \textbf{RMSE} & \textbf{MAPE (\%)} \\
+\midrule
+\multirow{2}{*}{Baseline} & Entrenamiento & 0,6749 & 0,0239 & 0,0313 & 31,22 \\
+                          & Holdout       & 0,5507 & 0,0292 & 0,0380 & 33,56 \\
+\midrule
+\multirow{2}{*}{Ajustado} & Entrenamiento & 0,6522 & 0,0245 & 0,0324 & 33,60 \\
+                          & Holdout       & \textbf{0,5528} & \textbf{0,0291} & \textbf{0,0379} & \textbf{33,42} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El modelo ajustado alcanza en el holdout un $R^2$ de 0,5528, un MAE de 0,0291 y un RMSE de 0,0379. Considerando que el IVC tiene una media de 0,123 y una desviación estándar de 0,055, el MAE equivale a aproximadamente el 24\,\% de la media y el RMSE al 69\,\% de la desviación estándar, lo que indica un error típico moderado frente a la escala del índice. Aun así, $1-R^2 = 0{,}447$: el modelo deja sin explicar cerca del 45\,\% de la varianza del IVC en bloques no vistos.
+
+\subsection{Análisis del sobreajuste}
+
+La Tabla~\ref{tab:sobreajuste} compara el desempeño del modelo ajustado en entrenamiento y en holdout.
+
+\begin{table}[htbp]
+\centering
+\caption{Diagnóstico de sobreajuste del modelo ajustado.}
+\label{tab:sobreajuste}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Métrica} & \textbf{Entrenamiento} & \textbf{Holdout} & $\boldsymbol{\Delta}$ \textbf{(Entr. $-$ Holdout)} \\
+\midrule
+$R^2$ & 0,6522 & 0,5528 & 0,0994 \\
+MAE & 0,0245 & 0,0291 & $-0{,}0046$ \\
+RMSE & 0,0324 & 0,0379 & $-0{,}0056$ \\
+MAPE (\%) & 33,60 & 33,42 & 0,19 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La brecha de $R^2$ entre entrenamiento y holdout es de 0,0994 en el modelo ajustado frente a 0,1242 en el de referencia, lo que confirma que la regularización redujo el sobreajuste (en aproximadamente un 20\,\%). Es notable que el MAPE sea prácticamente idéntico en ambos conjuntos, señal de que el error relativo no empeora al pasar a bloques no vistos.
+
+\subsection{Comparación de las tres estimaciones de desempeño}
+
+El $R^2$ del modelo ajustado fue de 0,6522 en entrenamiento, 0,4070 en validación cruzada agrupada y 0,5528 en el holdout. La diferencia entre las dos últimas cifras no constituye una inconsistencia: la validación cruzada promedia el desempeño sobre diez conjuntos de bloques distintos, algunos de ellos especialmente difíciles (de ahí su alta desviación estándar), mientras que el holdout es un único conjunto de bloques que, por azar, resultó más fácil de predecir. Esta es una advertencia importante: el valor de 0,5528 debe entenderse como una realización particular de una distribución amplia y no como el desempeño esperado único del modelo. Por esta razón se realizó el análisis de sensibilidad descrito en la siguiente sección.
+
+\subsection{Diagnóstico de residuos}
+
+La Figura~\ref{fig:diagnostico} presenta el gráfico de valores observados frente a predichos y el histograma de residuos sobre el holdout.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figuras/diagnostico_holdout.png}
+\caption{Diagnóstico del modelo ajustado en el holdout: IVC observado frente a predicho (izquierda) e histograma de residuos (derecha).}
+\label{fig:diagnostico}
+\end{figure}
+
+Los residuos presentan una distribución aproximadamente simétrica y centrada en cero, sin sesgo sistemático global y con la gran mayoría de los errores comprendidos entre $-0{,}10$ y $+0{,}10$. No obstante, el gráfico de dispersión revela una limitación característica de los modelos basados en árboles y de las distribuciones con cola pesada: el modelo \textbf{comprime el rango de las predicciones}. Los valores predichos rara vez superan 0,25--0,30, incluso cuando los observados alcanzan 0,40--0,55, de modo que las manzanas de vulnerabilidad más alta tienden a ser subestimadas, y las de vulnerabilidad más baja, ligeramente sobreestimadas (regresión hacia la media). Esta limitación tiene implicaciones prácticas, pues son precisamente las manzanas de mayor vulnerabilidad las de mayor interés para la focalización de políticas públicas. Por ello, el modelo resulta más adecuado para \emph{ordenar} manzanas (jerarquización relativa) que para estimar con exactitud el nivel absoluto del índice en los extremos.
+
+%==============================================================================
+\section{Sensibilidad a la proporción de entrenamiento y prueba}
+\label{sec:splits}
+
+Dado que un único corte entrenamiento--holdout depende de qué bloques quedan fuera, se evaluaron cuatro proporciones (60/40, 70/30, 80/20 y 90/10), repitiendo cada una con cinco semillas distintas (42, 7, 13, 21 y 99) y reportando media y desviación estándar. En cada repetición se compararon el modelo de referencia y el ajustado; los hiperparámetros se mantuvieron fijos en los valores de la Tabla~\ref{tab:espacio} (sin reoptimización por corte). Los resultados se resumen en la Tabla~\ref{tab:splits} y la Figura~\ref{fig:splits}.
+
+\begin{table}[htbp]
+\centering
+\caption{Desempeño en holdout según la proporción entrenamiento/holdout (media $\pm$ desviación estándar de cinco repeticiones).}
+\label{tab:splits}
+\small
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Split} & \textbf{Modelo} & $\boldsymbol{R^2}$ & \textbf{MAE} & \textbf{RMSE} & \textbf{MAPE (\%)} \\
+\midrule
+\multirow{2}{*}{60/40} & Baseline & $0{,}562 \pm 0{,}033$ & $0{,}0277 \pm 0{,}0009$ & $0{,}0368 \pm 0{,}0012$ & $34{,}8 \pm 8{,}7$ \\
+                       & Ajustado & $0{,}569 \pm 0{,}031$ & $0{,}0276 \pm 0{,}0009$ & $0{,}0365 \pm 0{,}0013$ & $34{,}1 \pm 7{,}7$ \\
+\midrule
+\multirow{2}{*}{70/30} & Baseline & $0{,}545 \pm 0{,}062$ & $0{,}0278 \pm 0{,}0010$ & $0{,}0367 \pm 0{,}0017$ & $30{,}9 \pm 9{,}2$ \\
+                       & Ajustado & $0{,}552 \pm 0{,}061$ & $0{,}0276 \pm 0{,}0010$ & $0{,}0364 \pm 0{,}0017$ & $31{,}2 \pm 10{,}3$ \\
+\midrule
+\multirow{2}{*}{80/20} & Baseline & $0{,}526 \pm 0{,}024$ & $0{,}0286 \pm 0{,}0006$ & $0{,}0377 \pm 0{,}0012$ & $27{,}1 \pm 3{,}7$ \\
+                       & Ajustado & $0{,}531 \pm 0{,}020$ & $0{,}0285 \pm 0{,}0006$ & $0{,}0375 \pm 0{,}0012$ & $26{,}9 \pm 3{,}7$ \\
+\midrule
+\multirow{2}{*}{90/10} & Baseline & $0{,}486 \pm 0{,}170$ & $0{,}0283 \pm 0{,}0018$ & $0{,}0372 \pm 0{,}0019$ & $25{,}1 \pm 2{,}8$ \\
+                       & Ajustado & $0{,}490 \pm 0{,}162$ & $0{,}0282 \pm 0{,}0017$ & $0{,}0371 \pm 0{,}0020$ & $25{,}0 \pm 2{,}8$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figuras/r2_por_split.png}
+\caption{Distribución del $R^2$ en holdout por proporción de partición para el modelo de referencia (izquierda) y el ajustado (derecha).}
+\label{fig:splits}
+\end{figure}
+
+De esta comparación se desprenden cuatro conclusiones:
+
+\begin{enumerate}
+    \item \textbf{El modelo ajustado supera consistentemente al de referencia en todas las proporciones}, aunque por márgenes pequeños (entre $+0{,}004$ y $+0{,}007$ en $R^2$). Dado que estas diferencias son inferiores a la desviación estándar entre repeticiones, la mejora debe calificarse como consistente en signo pero modesta en magnitud.
+    \item \textbf{La estabilidad disminuye drásticamente cuando el holdout es pequeño.} Con 90/10 el $R^2$ varía entre aproximadamente 0,25 y 0,68 (desviación estándar de 0,16), pues el holdout contiene pocos bloques y su composición determina el resultado. Con 60/40 la desviación se reduce a 0,03. Esto confirma que el resultado de una única partición 80/20 debe interpretarse con cautela.
+    \item \textbf{El $R^2$ medio decrece al aumentar la proporción de entrenamiento} (de 0,569 a 0,490), lo cual es contraintuitivo si solo se considerara el tamaño muestral. La explicación más plausible es que, con pocos bloques en el holdout, aumenta la probabilidad de que se incluyan bloques atípicos o de baja varianza interna que deprimen el $R^2$, mientras que un holdout grande promedia esa heterogeneidad. No se trata, por tanto, de que más datos de entrenamiento perjudiquen el modelo.
+    \item \textbf{El error absoluto (MAE y RMSE) es notablemente estable} entre proporciones (MAE entre 0,0276 y 0,0285), lo que respalda la robustez del orden de magnitud del error independientemente del corte.
+\end{enumerate}
+
+El MAPE decrece al aumentar el tamaño del entrenamiento (de $\approx$34\,\% a $\approx$25\,\%), pero su desviación estándar es alta en los cortes con holdout grande. Dado su comportamiento inestable frente a valores observados cercanos a cero, no se utilizó como criterio de decisión.
+
+%==============================================================================
+\section{Importancia de las variables}
+\label{sec:importancia}
+
+La importancia de las variables se calculó mediante la \textbf{ganancia} (\emph{gain}), es decir, la reducción total de la función de pérdida atribuible a las divisiones que emplean cada variable. Los resultados se presentan en la Tabla~\ref{tab:importancia} y la Figura~\ref{fig:importancia}.
+
+\begin{table}[htbp]
+\centering
+\caption{Importancia por ganancia de las variables predictoras del modelo ajustado.}
+\label{tab:importancia}
+\begin{tabular}{rlcc}
+\toprule
+\textbf{N.°} & \textbf{Variable} & \textbf{\% del total} & \textbf{\% acumulado} \\
+\midrule
+1  & \texttt{prop\_pers\_10\_19}      & 25,00 & 25,00 \\
+2  & \texttt{dw\_trees\_100m}         & 15,49 & 40,48 \\
+3  & \texttt{prop\_apartamento}       & 12,89 & 53,37 \\
+4  & \texttt{dw\_bare}                &  9,94 & 63,31 \\
+5  & \texttt{prop\_con\_gas}          &  8,16 & 71,47 \\
+6  & \texttt{prop\_pers\_60\_69}      &  6,82 & 78,29 \\
+7  & \texttt{prop\_viv\_temporal}     &  4,05 & 82,35 \\
+8  & \texttt{dw\_built\_100m}         &  3,08 & 85,42 \\
+9  & \texttt{personas\_por\_hogar}    &  2,93 & 88,36 \\
+10 & \texttt{prop\_viv\_desocupada}   &  2,81 & 91,17 \\
+11 & \texttt{prop\_servicios}         &  2,71 & 93,88 \\
+12 & \texttt{dw\_grass\_100m}         &  2,51 & 96,39 \\
+13 & \texttt{prop\_mujeres}           &  2,09 & 98,48 \\
+14 & \texttt{prop\_comercio}          &  0,60 & 99,08 \\
+15 & \texttt{prop\_industria}         &  0,43 & 99,50 \\
+16 & \texttt{prop\_institucional}     &  0,27 & 99,77 \\
+17 & \texttt{prop\_viv\_ocupada\_ausente} & 0,23 & 100,00 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{figuras/importancia_lgbm.png}
+\caption{Importancia de las variables (ganancia) en el modelo LightGBM ajustado para Bogotá.}
+\label{fig:importancia}
+\end{figure}
+
+Seis variables concentran casi el 80\,\% de la ganancia total, y las cinco primeras superan el 70\,\%. Destacan tres hallazgos:
+
+\begin{itemize}
+    \item La \textbf{estructura etaria} es el factor más influyente: la proporción de población de 10 a 19 años aporta por sí sola una cuarta parte de la ganancia, y la de 60 a 69 años un 6,8\,\% adicional.
+    \item Las \textbf{variables del entorno físico derivadas de teledetección} (cobertura arbórea y suelo desnudo en un radio de 100 m) suman cerca del 25\,\%, lo que sugiere que la imagen satelital aporta información complementaria a la censal para discriminar condiciones de vulnerabilidad.
+    \item Las \textbf{características de la vivienda} (proporción de apartamentos y acceso a gas natural) aparecen como indicadores indirectos del nivel socioeconómico y de la calidad de la infraestructura de servicios.
+\end{itemize}
+
+Las variables de uso del suelo (comercio, industria e institucional) y la proporción de viviendas ocupadas con personas ausentes tienen un aporte marginal (menos del 1\,\% cada una) y podrían retirarse en una versión más parsimoniosa del modelo sin pérdida apreciable de desempeño. Cabe precisar que la importancia por ganancia refleja la utilidad predictiva y no implica causalidad; además, puede sobrestimar variables con muchos valores distintos y no discrimina entre contribuciones positivas y negativas, por lo que un análisis complementario con valores SHAP resultaría recomendable en trabajos futuros.
+
+%==============================================================================
+\section{Extensión a Medellín y Cali: estrategias multiciudad}
+\label{sec:multiciudad}
+
+Con el fin de evaluar el potencial de generalización geográfica, el flujo de trabajo se extendió a las ciudades de Medellín (12\,119 manzanas) y Cali (13\,152 manzanas), con lo que la base consolidada alcanzó 63\,675 manzanas. Se compararon de manera progresiva cinco estrategias, cada una de las cuales añade una idea a la anterior. Todas emplean LightGBM con los hiperparámetros optimizados para Bogotá (Tabla~\ref{tab:espacio}), sin reoptimización.
+
+\subsection{Estrategias comparadas}
+
+\begin{description}
+    \item[E0 --- Solo Bogotá.] El modelo entrenado únicamente con Bogotá se aplica directamente a las otras ciudades (transferencia directa).
+    \item[E1 --- Tres ciudades, sin información de ciudad.] Un único modelo con las manzanas de las tres ciudades, sin indicar a qué ciudad pertenece cada una.
+    \item[E5 --- Indicador de ciudad.] Igual que E1, añadiendo variables indicadoras de ciudad.
+    \item[E2 --- Estandarización por ciudad.] Los predictores y la variable objetivo se transforman a puntaje $z$ dentro de cada ciudad, de modo que el modelo aprende un índice \emph{relativo}. Las predicciones se devuelven a la escala original con la media y la desviación estándar de cada ciudad.
+    \item[E3 --- E2 más vecindad.] A la estrategia E2 se añaden variables de vecindad (Sección~\ref{sec:e3detalle}).
+\end{description}
+
+\subsection{Transferencia directa desde Bogotá (E0)}
+
+La aplicación directa del modelo de Bogotá a las otras dos ciudades arrojó un desempeño muy deficiente (Tabla~\ref{tab:transfer}): el $R^2$ fue fuertemente negativo, es decir, peor que predecir la media de cada ciudad, y el MAE resultó entre cuatro y seis veces superior al de Bogotá. El IVC se construye de forma relativa a cada ciudad, de modo que su nivel y su escala difieren, y la relación entre predictores e índice no es transferible sin ajustes.
+
+\begin{table}[htbp]
+\centering
+\caption{Transferencia directa del modelo entrenado en Bogotá (E0).}
+\label{tab:transfer}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Ciudad} & $\boldsymbol{R^2}$ & \textbf{MAE} & \textbf{RMSE} & $\boldsymbol{\rho}$ \textbf{de Spearman} \\
+\midrule
+Medellín & $-1{,}434$ & 0,1191 & 0,1343 & 0,72 \\
+Cali     & $-1{,}339$ & 0,1408 & 0,1638 & 0,68 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Resulta relevante que, pese al $R^2$ negativo, la correlación de Spearman es alta (0,72 y 0,68): el modelo ordena razonablemente bien las manzanas, pero lo hace en el nivel equivocado. El fallo es principalmente de \emph{calibración de escala}, no de capacidad para jerarquizar.
+
+\subsection{Comparación de estrategias con validación espacial por bloques}
+
+La Tabla~\ref{tab:estrategias} resume el desempeño fuera de bloque (validación cruzada espacial de 5 pliegues, agrupada por ciudad y bloque) de las estrategias que entrenan con las tres ciudades.
+
+\begin{table}[htbp]
+\centering
+\caption{Desempeño fuera de bloque de las estrategias multiciudad (validación cruzada espacial, 5 pliegues).}
+\label{tab:estrategias}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{$\boldsymbol{R^2}$} & \multicolumn{3}{c}{\textbf{MAE}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+\textbf{Estrategia} & Bogotá & Medellín & Cali & Bogotá & Medellín & Cali \\
+\midrule
+E1: sin información de ciudad & $-0{,}01$ & 0,25 & 0,19 & 0,043 & 0,057 & 0,072 \\
+E5: + indicador de ciudad     & 0,56 & 0,58 & 0,52 & 0,028 & 0,042 & 0,057 \\
+E2: estandarizar por ciudad   & 0,56 & 0,57 & 0,51 & 0,028 & 0,043 & 0,058 \\
+\textbf{E3: E2 + vecindad}    & \textbf{0,68} & \textbf{0,66} & \textbf{0,64} & \textbf{0,023} & \textbf{0,037} & \textbf{0,048} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+De esta comparación se desprenden tres resultados:
+
+\begin{enumerate}
+    \item \textbf{Juntar las ciudades sin información de ciudad (E1) no funciona.} El modelo no puede distinguir los distintos niveles del índice y su desempeño se degrada con fuerza ($R^2$ de $-0{,}01$ en Bogotá). Es necesario estandarizar o incorporar un indicador de ciudad.
+    \item \textbf{E5 y E2 son equivalentes en la práctica.} Sus diferencias son de una centésima de $R^2$ o menos, magnitud que, al provenir de una sola corrida, no puede distinguirse del ruido. Ambas corrigen el desfase de nivel entre ciudades.
+    \item \textbf{La vecindad (E3) produce la mejora más clara y consistente.} Respecto a E2, que difiere de E3 únicamente en las variables de vecindad, el $R^2$ aumenta en 0,12 (Bogotá), 0,09 (Medellín) y 0,13 (Cali), y el MAE disminuye entre 0,005 y 0,010. La mejora es consistente en las tres ciudades y en las dos métricas, lo que permite atribuirla a la información contextual aportada por las variables de vecindad.
+\end{enumerate}
+
+\subsection{Descripción de la estrategia E3}
+\label{sec:e3detalle}
+
+La estrategia E3 se implementó en los siguientes pasos:
+
+\begin{enumerate}
+    \item \textbf{Integración de datos:} se unieron las manzanas de Bogotá, Medellín y Cali (prefijos DANE 11001, 05001 y 76001) y se definió un grupo espacial \texttt{ciudad\_bloque}.
+    \item \textbf{Predictores base:} los 17 predictores descritos en la Sección~\ref{sec:planteamiento}, excluyendo identificadores, indicadores de ciudad, coordenadas, bloque y objetivo.
+    \item \textbf{Variables de vecindad:} dentro de cada ciudad se identificaron, mediante búsqueda de vecinos más cercanos (\texttt{NearestNeighbors}) sobre las coordenadas, las $K=8$ manzanas más próximas a cada manzana (excluyéndola a ella misma). Para cada predictor se calculó el promedio de sus valores en esos vecinos, generando una columna adicional por predictor. El número de variables aumentó de 17 a 34. Las coordenadas se emplean únicamente para localizar a los vecinos y no son predictores. Nunca se utiliza el IVC de los vecinos, solo sus predictores.
+    \item \textbf{Estandarización de los predictores:} las 34 variables se transformaron a puntaje $z$ dentro de cada ciudad. La vecindad se calcula primero sobre los valores originales y se estandariza después.
+    \item \textbf{Estandarización del objetivo:} el IVC se transformó a puntaje $z$ por ciudad.
+    \item \textbf{Modelo:} LightGBM con los hiperparámetros de la Tabla~\ref{tab:espacio}.
+    \item \textbf{Validación:} \texttt{GroupKFold} de 5 pliegues agrupado por ciudad y bloque, de modo que cada manzana se predice sin que su bloque haya participado en el entrenamiento.
+    \item \textbf{Salida:} la predicción se devuelve a la escala 0--1 de cada ciudad ($\hat{y} = \hat{z}\,\sigma_c + \mu_c$) y se recorta a $[0,1]$. Se calculan el $R^2$, el MAE y la correlación de Spearman por ciudad.
+\end{enumerate}
+
+Los resultados detallados de E3 se presentan en la Tabla~\ref{tab:e3}.
+
+\begin{table}[htbp]
+\centering
+\caption{Desempeño fuera de bloque de la estrategia E3.}
+\label{tab:e3}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Ciudad} & $\boldsymbol{R^2}$ & \textbf{MAE} & \textbf{RMSE} & $\boldsymbol{\rho}$ \textbf{de Spearman} \\
+\midrule
+Bogotá   & 0,682 & 0,023 & 0,031 & 0,825 \\
+Medellín & 0,658 & 0,037 & 0,050 & 0,809 \\
+Cali     & 0,641 & 0,048 & 0,064 & 0,807 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Generalización a una ciudad no vista (\emph{leave-one-city-out})}
+
+Para evaluar el escenario más exigente, se entrenó el modelo con dos ciudades y se evaluó en la tercera, que no participó en ningún momento del entrenamiento (Tabla~\ref{tab:loco}).
+
+\begin{table}[htbp]
+\centering
+\caption{Evaluación en ciudad no vista (\emph{leave-one-city-out}) para Medellín y Cali.}
+\label{tab:loco}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{$\boldsymbol{R^2}$} & \multicolumn{2}{c}{$\boldsymbol{\rho}$ \textbf{de Spearman}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+\textbf{Estrategia} & Medellín & Cali & Medellín & Cali \\
+\midrule
+E0: solo Bogotá (transferencia directa) & $-1{,}43$ & $-1{,}34$ & 0,72 & 0,68 \\
+E2: estandarizar por ciudad             & 0,37 & 0,44 & 0,64 & 0,68 \\
+\textbf{E3: con vecindad}               & \textbf{0,58} & \textbf{0,57} & \textbf{0,77} & \textbf{0,77} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los resultados permiten separar el aporte de cada componente:
+
+\begin{itemize}
+    \item \textbf{La estandarización corrige el sesgo de nivel.} Pasa el $R^2$ de valores cercanos a $-1{,}4$ a valores de 0,37--0,44, pero \textbf{no mejora la capacidad de ordenar}: el Spearman de E2 (0,64--0,68) es igual o menor que el de E0 (0,72 y 0,68).
+    \item \textbf{La vecindad mejora tanto el nivel como el ranking.} E3 eleva el Spearman a 0,77 en ambas ciudades (entre $+0{,}09$ y $+0{,}13$ respecto a E2) y el $R^2$ a 0,57--0,58.
+    \item \textbf{El desempeño en ciudad no vista es menor que en validación por bloques dentro de las tres ciudades} (0,57--0,58 frente a 0,64--0,66), como cabría esperar, pero sigue siendo sustancialmente superior a la transferencia directa.
+\end{itemize}
+
+\textbf{Precisión sobre la escala.} En E2 y E3 el $R^2$ en escala 0--1 se obtiene devolviendo la predicción a la escala original con la media y la desviación estándar \emph{observadas} de la ciudad de prueba. Para una ciudad en la que no se conozca el IVC, esos estadísticos no estarían disponibles y solo podría construirse el índice relativo (puntaje $z$ o percentil). El coeficiente de Spearman, que depende únicamente del orden, no se ve afectado por esta consideración y constituye, por ello, la métrica más robusta para este escenario.
+
+\subsection{Consideraciones sobre la comparabilidad de resultados}
+
+Los protocolos de evaluación no son idénticos entre las secciones de este capítulo. El holdout inicial (Tabla~\ref{tab:holdout}) usa un único conjunto de bloques de Bogotá y un modelo entrenado solo con esa ciudad, mientras que las estrategias multiciudad usan validación cruzada espacial de cinco pliegues con datos de las tres ciudades. Por ello, los valores de $R^2$ de Medellín y Cali en la Tabla~\ref{tab:estrategias} no deben compararse directamente con el $R^2$ del holdout de Bogotá. Del mismo modo, la comparación entre la transferencia directa (E0) y las demás estrategias no es entre condiciones equivalentes: en E0 el modelo nunca observó datos de esas ciudades y enfrenta un desfase de nivel, mientras que en E1, E5, E2 y E3 se incluyen en el entrenamiento.
+
+\section{Riesgos de sobreajuste, fuga de información y circularidad}
+\label{sec:riesgos}
+
+\subsection{Sobreajuste}
+
+El modelo ajustado presenta una brecha de $R^2$ de 0,099 entre entrenamiento y holdout (0,124 en el modelo de referencia), y está regularizado mediante profundidad máxima de 5, 67 observaciones mínimas por hoja, submuestreo de filas y columnas y penalizaciones L1 y L2. Los hiperparámetros se seleccionaron únicamente con validación cruzada interna al entrenamiento, sin intervención del holdout. Persisten, sin embargo, factores a considerar: la brecha en validación cruzada es mayor (0,656 frente a 0,407) y con alta variabilidad entre pliegues; la búsqueda de hiperparámetros se hizo sobre una muestra de 11 bloques; el holdout se reutilizó en el análisis de sensibilidad; las variables de vecindad duplican el número de predictores con alta redundancia; y los hiperparámetros se optimizaron con datos de Bogotá, que participan después en la evaluación multiciudad, por lo que el desempeño de E3 en esa ciudad puede ser ligeramente optimista.
+
+\subsection{Fuga de información (\emph{data leakage})}
+
+Se identificaron las siguientes fuentes potenciales, ninguna de las cuales implica el uso del IVC de las manzanas evaluadas como predictor:
+
+\begin{itemize}
+    \item \textbf{Coordenadas y ciudad:} excluidas como predictores en E1, E2 y E3. Las coordenadas solo se emplean para localizar vecinos. (En E5 el indicador de ciudad es, por diseño, un predictor.)
+    \item \textbf{Variables de vecindad:} utilizan únicamente predictores de las manzanas cercanas, nunca el IVC. Los vecinos se buscan dentro de cada ciudad, no dentro del bloque, por lo que una manzana de borde puede promediar predictores de manzanas del conjunto de entrenamiento. No hay fuga del objetivo, pero la evaluación es ligeramente menos estricta que un aislamiento total del bloque.
+    \item \textbf{Estandarización:} la media y la desviación estándar se calculan con todas las manzanas de cada ciudad, incluidas las del pliegue de validación. En el caso del objetivo esto incide en el $R^2$ en escala 0--1, pero no en el coeficiente de Spearman.
+    \item \textbf{Autocorrelación residual:} aunque las particiones se hacen por bloques, manzanas de bloques adyacentes pueden mantener correlación espacial en los bordes.
+\end{itemize}
+
+\subsection{Circularidad entre el índice y los predictores}
+
+El IVC se construyó exclusivamente con variables censales del DANE y variables satelitales que no forman parte del conjunto de 17 predictores del modelo. Por tanto, ningún componente del índice se utiliza como variable explicativa, y la tarea no consiste en reconstruir la fórmula del índice. Este hecho es coherente con los valores de $R^2$ obtenidos (0,55 a 0,68), muy inferiores a los que se observarían si el índice fuese una combinación directa de los predictores. Debe reconocerse, no obstante, que tanto los componentes del índice como los predictores provienen de fuentes comunes (el censo y la teledetección), por lo que pueden existir correlaciones entre ellos derivadas de su origen compartido. Dichas correlaciones no se cuantificaron en este trabajo.
+
+\section{Discusión}
+\label{sec:discusion}
+
+\subsection{Alcance del ajuste de hiperparámetros}
+
+El ajuste de hiperparámetros produjo mejoras \textbf{reales pero marginales} en las métricas de precisión (+0,002 en $R^2$ de holdout, +0,011 en $R^2$ de validación cruzada, reducciones de milésimas en MAE y RMSE) y una mejora más clara en el control del sobreajuste (reducción de la brecha entrenamiento--holdout de 0,124 a 0,099). Esta escasa sensibilidad sugiere que el techo de desempeño no está determinado por la configuración del algoritmo, sino por el contenido informativo de los predictores y por el ruido inherente al índice.
+
+\subsection{Aporte del diseño de los datos}
+
+La mejora sustancial se obtuvo al rediseñar los datos. La comparación progresiva de estrategias permite identificar el papel de cada componente: la estandarización por ciudad (o, alternativamente, el indicador de ciudad) corrige el desfase de nivel entre ciudades; la vecindad aporta información contextual que mejora el $R^2$, reduce el error y, de forma especial, mejora la capacidad de ordenar manzanas en una ciudad no vista (Spearman de 0,77). Este último hallazgo es el de mayor relevancia aplicada, pues la priorización territorial depende más del orden relativo de las manzanas que de la exactitud del nivel absoluto.
+
+\subsection{Interpretación de las métricas}
+
+Un $R^2$ cercano a 0,55 en bloques no vistos de Bogotá indica que los predictores explican algo más de la mitad de la varianza del IVC, con un error absoluto medio de 0,029 sobre un índice de media 0,123; con la estrategia E3 el $R^2$ alcanza 0,64--0,68 en validación espacial y 0,57--0,58 en ciudad no vista. La elevada dispersión entre pliegues y entre cortes (desviaciones estándar de $R^2$ de hasta 0,23) advierte que la calidad de la predicción no es homogénea en el territorio.
+
+\subsection{Limitaciones}
+
+\begin{itemize}
+    \item \textbf{Subestimación de valores extremos:} la compresión del rango de predicciones afecta a las manzanas de mayor vulnerabilidad.
+    \item \textbf{Búsqueda sobre muestra reducida:} la optimización empleó solo 11 bloques, y los hiperparámetros se obtuvieron únicamente con Bogotá.
+    \item \textbf{Una sola corrida de la comparación multiciudad:} con 5 pliegues y sin repeticiones, las diferencias entre E5 y E2 no pueden distinguirse del ruido. La ventaja de E3 sí es amplia y consistente.
+    \item \textbf{Un único holdout principal} para Bogotá, complementado con el análisis de sensibilidad por proporciones.
+    \item \textbf{Estandarización con estadísticos de toda la ciudad,} incluido el objetivo, y $R^2$ en escala 0--1 dependiente de la media y desviación observadas de la ciudad de prueba.
+    \item \textbf{Vecinos que cruzan bloques} y autocorrelación espacial residual en los bordes.
+    \item \textbf{Correlaciones por fuente común} entre predictores y componentes del índice, no cuantificadas.
+    \item \textbf{Ausencia de intervalos de incertidumbre} para las predicciones puntuales.
+\end{itemize}
+
+\subsection{Trabajo futuro}
+
+Se proponen: (i) repetir la comparación de estrategias con múltiples semillas y reportar medias y desviaciones; (ii) calcular los estadísticos de estandarización exclusivamente con los datos de entrenamiento de cada pliegue y presentar las métricas en escala estandarizada; (iii) reoptimizar los hiperparámetros con las tres ciudades; (iv) analizar el efecto del número de vecinos $K$; (v) cuantificar la correlación entre predictores y componentes del índice; (vi) realizar una prueba de control con el objetivo permutado; y (vii) incorporar valores SHAP e intervalos de incertidumbre.
+
+\section{Síntesis del capítulo}
+\label{sec:sintesis}
+
+En este capítulo se evaluó un modelo LightGBM para estimar el IVC por manzana, empleando 17 predictores sin coordenadas geográficas y una validación cruzada agrupada por bloques espaciales que evita la fuga de información por autocorrelación. En Bogotá, el modelo ajustado alcanzó en bloques no vistos un $R^2$ de 0,553, un MAE de 0,029 y un RMSE de 0,038, superando de manera consistente aunque modesta al modelo de referencia y reduciendo su sobreajuste en aproximadamente un 20\,\%. El análisis de sensibilidad mostró que el $R^2$ depende de los bloques reservados, mientras que el error absoluto permanece estable. La importancia por ganancia señaló a la estructura etaria, el entorno físico y las características de la vivienda como los principales factores predictivos.
+
+La extensión a Medellín y Cali mostró que la transferencia directa desde Bogotá falla en nivel (R² negativo) aunque conserva cierta capacidad de ordenar (Spearman de 0,68 a 0,72). La comparación progresiva de estrategias indicó que es necesario estandarizar por ciudad o incorporar un indicador de ciudad, y que las variables de vecindad aportan la mejora más clara: la estrategia E3 alcanzó $R^2$ fuera de bloque de 0,64 a 0,68 y correlaciones de Spearman superiores a 0,80 en las tres ciudades, y en el escenario de ciudad no vista obtuvo $R^2$ de 0,57--0,58 y Spearman de 0,77. Estos resultados respaldan su utilidad para la jerarquización territorial de la vulnerabilidad social, con las salvedades expuestas: una sola corrida, estandarización con estadísticos de toda la ciudad, hiperparámetros ajustados solo con Bogotá y correlaciones por fuente común no cuantificadas.

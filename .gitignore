@@ -1,27 +1,42 @@
+# Datos pesados (Raw_data.csv ~104 MB supera el límite de 100 MB de GitHub)
+data/raw/*
+!data/raw/.gitkeep
+!data/raw/README.md
+
+# Shapefiles / geodatabases descargados en Colab (se bajan de la fuente oficial)
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+*.gdb/
+shp_*/
+*_extracted/
+GEODATABASE/
+
 # Python
 __pycache__/
 *.py[cod]
+.ipynb_checkpoints/
 .venv/
 venv/
-.ipynb_checkpoints/
-
-# Credenciales (NUNCA subir)
 .env
-*.pem
-.aws/
-credentials
 
-# Archivos del sistema
+# LaTeX (artefactos de compilación)
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+
+# Sistema
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# Archivos pesados o externos (usar Git LFS, Zenodo o Drive)
+# Comprimidos
 *.rar
 *.zip
-*.gdb/
-*.shp
-*.shx
-*.dbf
-*.pkl
-data/external/
+*.7z

@@ -1,3 +1,0 @@
-*.html linguist-detectable=false
-outputs/** linguist-generated=true
-docs/** linguist-documentation
