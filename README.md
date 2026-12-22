@@ -4,7 +4,7 @@ Proyecto Aplicado para optar al título de **Magíster en Ciencia de Datos**
 Pontificia Universidad Javeriana Cali — Facultad de Ingeniería y Ciencias, Maestría en Ciencia de Datos
 Santiago de Cali, diciembre de 2026
 
-**Autores:** Alexandra Ortiz Rodríguez · Andrés Felipe Ospina Nagles · Jorber Andrés Pardo Franco
+**Autores:** Jorber Andrés Pardo Franco · Alexandra Ortiz Rodríguez · Andrés Felipe Ospina Nagles 
 **Directora:** Yady Tatiana Solano Correa
 
 Este repositorio contiene el código, los resultados y la documentación del modelo de
@@ -46,9 +46,6 @@ Comparación de estrategias (R² por ciudad: Bogotá / Medellín / Cali):
 E1 sin información de ciudad −0,01 / 0,25 / 0,19 · E5 con indicador de ciudad 0,56 / 0,58 / 0,52 ·
 E2 estandarizar por ciudad 0,56 / 0,57 / 0,51 · **E3 = E2 + vecindad 0,68 / 0,66 / 0,64**.
 
-> Las cifras son de una sola corrida y deben leerse junto con las limitaciones descritas en el
-> Capítulo 4 (`docs/capitulo4/`): estandarización con estadísticos de toda la ciudad,
-> hiperparámetros ajustados solo con Bogotá y evaluación en ciudad no vista con una única repetición.
 
 ## Estructura del repositorio
 
